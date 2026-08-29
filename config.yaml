@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------------------
+# Local Coder config
+# Every field here is actually read by runner.py (the old config.yaml was
+# never parsed at all — this one is).
+# ---------------------------------------------------------------------------
+
+# Ollama model tag. 3b is the default because it is dramatically faster and
+# lighter on a CPU-only / 16GB-RAM laptop than 7b. Bump to qwen2.5-coder:7b
+# later if 3b's output quality is too rough for a given task.
+model: qwen2.5-coder:3b
+
+ollama_url: http://127.0.0.1:11434
+
+# "whole" = the model rewrites whole files. Slower/more tokens, but small
+# local models are bad at producing valid unified diffs, so they fail far
+# less often with "whole". Switch to "diff" only once you trust the model.
+edit_format: whole
+
+# Attempts per task before it's marked blocked. Kept low on purpose: if a
+# small local model is going to fail a task, it usually fails the same way
+# every time, so 5 retries just burns 5x the time for nothing.
+max_attempts: 3
+
+# Hard timeout (seconds) for a single Aider attempt. The old value (3600s)
+# meant a genuinely stuck attempt could hang for an hour before you noticed.
+attempt_timeout_seconds: 900
+
+# Where Aider actually writes code. This is the project's own folder,
+# with its own git repo — separate from local_coder's own files, so the
+# tool's scaffolding and the generated project never get mixed together.
+workspace_dir: workspace/sms-crm
+
+project:
+  # Used as the default verification command when a task doesn't list
+  # its own `verify` commands. Leave null to disable a check.
+  test_command: pytest -q
+  lint_command: ruff check .
+  build_command: null

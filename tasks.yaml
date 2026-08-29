@@ -1,0 +1,89 @@
+# ---------------------------------------------------------------------------
+# Task graph for the SMS campaign platform test project.
+# This file is now the actual source of truth — runner.py loads it directly
+# (the old runner only ever read workspace/tasks.json and silently ignored
+# this file completely).
+#
+# Fields:
+#   id           string, unique
+#   name         short label
+#   description  what to build — be explicit, small local models plan poorly
+#   depends_on   list of ids that must be "completed" first
+#   verify       shell commands run (in workspace_dir) to accept the task;
+#                if omitted, falls back to project.test_command in config.yaml
+# ---------------------------------------------------------------------------
+
+tasks:
+  - id: "1"
+    name: Project skeleton + DB models
+    description: >
+      Create a FastAPI project skeleton (app/main.py, app/__init__.py,
+      requirements.txt with fastapi, uvicorn, sqlalchemy, pydantic).
+      Using SQLAlchemy, add models for Tenant (id, name, created_at) and
+      User (id, tenant_id FK, email unique, hashed_password, created_at).
+      Use SQLite for now (file db.sqlite3) via a simple app/db.py with an
+      engine, SessionLocal, and Base. Add a tests/ folder with a smoke test
+      that imports the models and creates the tables against an in-memory
+      SQLite database.
+    depends_on: []
+    verify:
+      - pytest -q
+
+  - id: "2"
+    name: Authentication API
+    description: >
+      Add POST /auth/register and POST /auth/login endpoints. Register
+      takes tenant_id, email, password, hashes the password (passlib or
+      bcrypt), and creates a User. Login checks credentials and returns a
+      JWT (python-jose or pyjwt) containing user_id and tenant_id. Add
+      tests covering register, login success, and login with a wrong
+      password.
+    depends_on: ["1"]
+    verify:
+      - pytest -q
+
+  - id: "3"
+    name: Campaign model
+    description: >
+      Add a Campaign SQLAlchemy model (id, tenant_id FK, name, message_body,
+      status [draft/scheduled/sent], created_at). Every campaign must
+      belong to exactly one tenant. Add a test that creates a campaign tied
+      to a tenant and asserts it round-trips through the database.
+    depends_on: ["1"]
+    verify:
+      - pytest -q
+
+  - id: "4"
+    name: Campaign API
+    description: >
+      Add CRUD endpoints for campaigns, scoped to the authenticated user's
+      tenant (use the JWT from task 2 — a user must never be able to see or
+      edit another tenant's campaigns). Endpoints: POST /campaigns,
+      GET /campaigns, GET /campaigns/{id}, PATCH /campaigns/{id},
+      DELETE /campaigns/{id}. Add tests including one that confirms a user
+      from tenant A gets a 404 (not another tenant's data) when requesting
+      tenant B's campaign.
+    depends_on: ["3"]
+    verify:
+      - pytest -q
+
+  - id: "5"
+    name: Minimal frontend campaign page
+    description: >
+      Add a single static HTML page (app/static/campaigns.html) served by
+      FastAPI that lists campaigns for the logged-in tenant and has a form
+      to create a new one, calling the API from task 4 with fetch(). Keep
+      it plain HTML/JS, no build step or framework.
+    depends_on: ["4"]
+    verify: []
+
+  - id: "6"
+    name: Full test suite + lint
+    description: >
+      No new features. Run the full test suite and linter, and fix
+      whatever they surface (broken imports, unused variables, missing
+      __init__.py files, etc.) without changing behavior.
+    depends_on: ["2", "5"]
+    verify:
+      - pytest -q
+      - ruff check .
