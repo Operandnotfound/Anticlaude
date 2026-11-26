@@ -1,0 +1,38 @@
+# Task graph for the mini example. Deliberately tiny: on the weakest
+# hardware, a 0.5b/1.5b local model should be able to finish every task.
+
+tasks:
+  - id: "1"
+    name: Todo library core
+    description: >
+      Create todo.py with a Task dataclass (id, title, done=False) and a
+      TodoList class with add(title) -> Task (ids start at 1 and increment),
+      complete(task_id) which marks a task done and raises KeyError for an
+      unknown id, and all() returning tasks in insertion order.
+      Create tests/test_todo.py with unittest tests covering add,
+      complete, and complete with an unknown id. Also create an empty
+      tests/__init__.py — without it, unittest discovery skips the
+      tests directory entirely on Python 3.11+.
+    verify: ["python3 -m unittest"]
+
+  - id: "2"
+    name: JSON persistence
+    description: >
+      Add save_json(path) and load_json(path) to todo.py. save_json writes
+      the whole list as JSON; load_json reads a file written by save_json
+      and returns a TodoList. load_json on a MISSING file must raise
+      FileNotFoundError (do not catch it, do not return an empty list).
+      Add tests for the round trip and for the missing-file behavior.
+    verify: ["python3 -m unittest"]
+
+  - id: "3"
+    name: Command line interface
+    description: >
+      Add cli.py with main(argv) -> int supporting: `add TITLE`,
+      `list`, and `done ID`, printing human-readable output. Storage file
+      defaults to todos.json in the current directory, overridable with
+      --file. Return 0 on success and 2 on usage errors (empty title,
+      unknown task id). Add tests that run main() inside a temporary
+      directory.
+    depends_on: ["1", "2"]
+    verify: ["python3 -m unittest"]

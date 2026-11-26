@@ -1,0 +1,109 @@
+PLAN: add JSON persistence. save_json writes a list of task dicts; load_json rebuilds a TodoList.
+
+```python path=todo.py
+from dataclasses import dataclass
+import json
+import os
+
+
+@dataclass
+class Task:
+    id: int
+    title: str
+    done: bool = False
+
+
+class TodoList:
+    def __init__(self):
+        self._tasks = []
+        self._next_id = 1
+
+    def add(self, title: str) -> Task:
+        if not title or not title.strip():
+            raise ValueError("title must not be empty")
+        task = Task(id=self._next_id, title=title)
+        self._next_id += 1
+        self._tasks.append(task)
+        return task
+
+    def complete(self, task_id: int) -> Task:
+        for task in self._tasks:
+            if task.id == task_id:
+                task.done = True
+                return task
+        raise KeyError(f"no task with id {task_id}")
+
+    def all(self) -> list:
+        return list(self._tasks)
+
+    def save_json(self, path: str) -> None:
+        payload = [
+            {"id": t.id, "title": t.title, "done": t.done, "next_id": self._next_id}
+            for t in self._tasks
+        ]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+
+    def load_json(self, path: str) -> None:
+        if not os.path.exists(path):
+            return
+        with open(path, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+        self._tasks = []
+        highest = 0
+        for item in payload:
+            task = Task(id=item["id"], title=item["title"], done=item["done"])
+            self._tasks.append(task)
+            highest = max(highest, task.id)
+        self._next_id = highest + 1
+
+
+def save_json(path: str, todo_list: TodoList) -> None:
+    todo_list.save_json(path)
+
+
+def load_json(path: str) -> TodoList:
+    todo_list = TodoList()
+    todo_list.load_json(path)
+    return todo_list
+```
+
+```python path=tests/test_persist.py
+import json
+import os
+import tempfile
+import unittest
+
+from todo import TodoList, load_json, save_json
+
+
+class TestPersistence(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self._tmp.name, "todos.json")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_round_trip_preserves_tasks_and_ids(self):
+        tl = TodoList()
+        tl.add("first")
+        second = tl.add("second")
+        tl.complete(second.id)
+        save_json(self.path, tl)
+
+        restored = load_json(self.path)
+        self.assertEqual([t.title for t in restored.all()], ["first", "second"])
+        self.assertFalse(restored.all()[0].done)
+        self.assertTrue(restored.all()[1].done)
+        new_task = restored.add("third")
+        self.assertEqual(new_task.id, 3)
+
+    def test_load_missing_file_raises_file_not_found(self):
+        with self.assertRaises(FileNotFoundError):
+            load_json(os.path.join(self._tmp.name, "nope.json"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+```

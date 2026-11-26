@@ -1,0 +1,71 @@
+PLAN: create the todo core module and its unittest suite. Task is a dataclass; TodoList owns a list and a next-id counter.
+
+```python path=todo.py
+from dataclasses import dataclass
+
+
+@dataclass
+class Task:
+    id: int
+    title: str
+    done: bool = False
+
+
+class TodoList:
+    def __init__(self):
+        self._tasks = []
+        self._next_id = 1
+
+    def add(self, title: str) -> Task:
+        if not title or not title.strip():
+            raise ValueError("title must not be empty")
+        task = Task(id=self._next_id, title=title)
+        self._next_id += 1
+        self._tasks.append(task)
+        return task
+
+    def complete(self, task_id: int) -> Task:
+        for task in self._tasks:
+            if task.id == task_id:
+                task.done = True
+                return task
+        raise KeyError(f"no task with id {task_id}")
+
+    def all(self) -> list:
+        return list(self._tasks)
+```
+
+```python path=tests/__init__.py
+```
+
+```python path=tests/test_todo.py
+import unittest
+
+from todo import TodoList
+
+
+class TestTodoList(unittest.TestCase):
+    def test_add_assigns_sequential_ids(self):
+        tl = TodoList()
+        first = tl.add("write tests")
+        second = tl.add("ship it")
+        self.assertEqual(first.id, 1)
+        self.assertEqual(second.id, 2)
+        self.assertEqual([t.title for t in tl.all()], ["write tests", "ship it"])
+
+    def test_complete_marks_done(self):
+        tl = TodoList()
+        task = tl.add("a")
+        returned = tl.complete(task.id)
+        self.assertTrue(task.done)
+        self.assertIs(returned, task)
+
+    def test_complete_unknown_id_raises_keyerror(self):
+        tl = TodoList()
+        with self.assertRaises(KeyError):
+            tl.complete(99)
+
+
+if __name__ == "__main__":
+    unittest.main()
+```

@@ -1,0 +1,162 @@
+PLAN: add a plain HTML/JS campaign console (no build step, fetch() only) served as static files. The static file is written before main.py so the StaticFiles mount finds its directory at import time.
+
+```html path=app/static/campaigns.html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>SMS Campaign Console</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 640px; margin: 2rem auto; }
+    form { display: grid; gap: .5rem; margin-bottom: 1.5rem; }
+    input, textarea, button { padding: .4rem; font-size: 1rem; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; padding: .35rem; border-bottom: 1px solid #ddd; }
+    .error { color: #b00020; }
+    .status { text-transform: uppercase; font-size: .75rem; }
+  </style>
+</head>
+<body>
+  <h1>SMS Campaign Console</h1>
+
+  <section id="login-section">
+    <h2>Sign in</h2>
+    <form id="login-form">
+      <input id="email" type="email" placeholder="email" required>
+      <input id="password" type="password" placeholder="password" required>
+      <button type="submit">Log in</button>
+    </form>
+    <p id="login-error" class="error"></p>
+  </section>
+
+  <section id="app-section" hidden>
+    <h2>New campaign</h2>
+    <form id="campaign-form">
+      <input id="name" placeholder="campaign name" required>
+      <textarea id="message" placeholder="message body" required></textarea>
+      <select id="status">
+        <option value="draft">draft</option>
+        <option value="scheduled">scheduled</option>
+        <option value="sent">sent</option>
+      </select>
+      <button type="submit">Create</button>
+    </form>
+    <p id="campaign-error" class="error"></p>
+
+    <h2>Campaigns</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Name</th><th>Message</th><th>Status</th></tr></thead>
+      <tbody id="campaigns"></tbody>
+    </table>
+  </section>
+
+  <script>
+    const tokenKey = "sms_token";
+
+    function authHeaders(extra) {
+      const headers = extra || {};
+      const token = localStorage.getItem(tokenKey);
+      if (token) headers["Authorization"] = "Bearer " + token;
+      return headers;
+    }
+
+    async function loadCampaigns() {
+      const response = await fetch("/campaigns", { headers: authHeaders() });
+      if (response.status === 401) { showLogin(); return; }
+      const campaigns = await response.json();
+      const tbody = document.getElementById("campaigns");
+      tbody.innerHTML = "";
+      for (const c of campaigns) {
+        const row = document.createElement("tr");
+        row.innerHTML = "<td>" + c.id + "</td><td></td><td></td>" +
+          '<td class="status">' + c.status + "</td>";
+        row.children[1].textContent = c.name;
+        row.children[2].textContent = c.message_body;
+        tbody.appendChild(row);
+      }
+    }
+
+    function showApp() {
+      document.getElementById("login-section").hidden = true;
+      document.getElementById("app-section").hidden = false;
+      loadCampaigns();
+    }
+
+    function showLogin() {
+      document.getElementById("login-section").hidden = false;
+      document.getElementById("app-section").hidden = true;
+      localStorage.removeItem(tokenKey);
+    }
+
+    document.getElementById("login-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const errorNode = document.getElementById("login-error");
+      errorNode.textContent = "";
+      const response = await fetch("/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: document.getElementById("email").value,
+          password: document.getElementById("password").value,
+        }),
+      });
+      if (!response.ok) {
+        errorNode.textContent = "Login failed (" + response.status + ")";
+        return;
+      }
+      localStorage.setItem(tokenKey, (await response.json()).access_token);
+      showApp();
+    });
+
+    document.getElementById("campaign-form").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const errorNode = document.getElementById("campaign-error");
+      errorNode.textContent = "";
+      const response = await fetch("/campaigns", {
+        method: "POST",
+        headers: authHeaders({ "Content-Type": "application/json" }),
+        body: JSON.stringify({
+          name: document.getElementById("name").value,
+          message_body: document.getElementById("message").value,
+          status: document.getElementById("status").value,
+        }),
+      });
+      if (!response.ok) {
+        errorNode.textContent = "Create failed (" + response.status + ")";
+        return;
+      }
+      document.getElementById("campaign-form").reset();
+      loadCampaigns();
+    });
+
+    if (localStorage.getItem(tokenKey)) {
+      showApp();
+    } else {
+      showLogin();
+    }
+  </script>
+</body>
+</html>
+```
+
+```python path=app/main.py
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+
+from app.auth import router as auth_router
+from app.campaigns import router as campaigns_router
+
+app = FastAPI(title="SMS Campaign Platform")
+app.include_router(auth_router)
+app.include_router(campaigns_router)
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR), html=True), name="static")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+```

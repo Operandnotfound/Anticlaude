@@ -1,38 +1,81 @@
 # ---------------------------------------------------------------------------
-# Local Coder config
-# Every field here is actually read by runner.py (the old config.yaml was
-# never parsed at all — this one is).
+# Anticlaude config — every field here is read by the runner.
+#
+# Resolution order per field:  CLI flag  >  environment variable  >  this file
+# Defaults are chosen for the weakest machine Anticlaude supports (CPU-only,
+# ~4 GB RAM). Every knob below explains which way to push it.
 # ---------------------------------------------------------------------------
 
-# Ollama model tag. 3b is the default because it is dramatically faster and
-# lighter on a CPU-only / 16GB-RAM laptop than 7b. Bump to qwen2.5-coder:7b
-# later if 3b's output quality is too rough for a given task.
-model: qwen2.5-coder:3b
+# ---------------------------------------------------------------------------
+# Engine — who actually writes the code.
+#   lean   built-in agent, talks to Ollama directly. Needs NOTHING beyond
+#          Python + PyYAML. The right choice for weak hardware.
+#   aider  classic backend (repo map, better edit formats) but pulls ~100
+#          dependencies. Use on machines that can afford it.
+#   mock   scripted offline "model" — runs the entire pipeline with no model
+#          at all. Self-test / demo mode:  python runner.py --engine mock
+# ---------------------------------------------------------------------------
+engine: lean
+
+# Ollama model tag. 1.5b is the potato default; it fits a 4 GB machine.
+# With 8 GB free, qwen2.5-coder:3b is noticeably stronger. With 16 GB+, try 7b.
+model: qwen2.5-coder:1.5b
 
 ollama_url: http://127.0.0.1:11434
 
-# "whole" = the model rewrites whole files. Slower/more tokens, but small
-# local models are bad at producing valid unified diffs, so they fail far
-# less often with "whole". Switch to "diff" only once you trust the model.
-edit_format: whole
+# --- model/context knobs (the big RAM levers) -------------------------------
+# num_ctx is the single most important number on small machines: the KV cache
+# grows with it. 4096 for very small RAM, 8192 is a good default, 16384+ only
+# if you have RAM to spare.
+num_ctx: 8192
+temperature: 0.2
+# Cap generated tokens (null = bounded only by num_ctx).
+num_predict: null
+# Keep model weights loaded between calls — reloading from disk is the
+# slowest thing a weak machine does, so this is the biggest speed lever.
+keep_alive: "30m"
+# Streamed generation: max silence between chunks before giving up (a hung
+# Ollama on a potato must not block the run for an hour).
+idle_timeout_seconds: 240
+connect_timeout_seconds: 10
+# Retries for transient transport failures (server restarting, socket blip).
+request_retries: 2
 
+# --- attempts ----------------------------------------------------------------
 # Attempts per task before it's marked blocked. Kept low on purpose: if a
-# small local model is going to fail a task, it usually fails the same way
-# every time, so 5 retries just burns 5x the time for nothing.
+# small local model fails a task it usually fails the same way every time.
 max_attempts: 3
-
-# Hard timeout (seconds) for a single Aider attempt. The old value (3600s)
-# meant a genuinely stuck attempt could hang for an hour before you noticed.
+# Hard cap for ONE model attempt (prompt + generation).
 attempt_timeout_seconds: 900
 
-# Where Aider actually writes code. This is the project's own folder,
-# with its own git repo — separate from local_coder's own files, so the
-# tool's scaffolding and the generated project never get mixed together.
+# --- prompt budgeting (keeps small models inside their context window) -------
+# Total chars of repo tree + file contents inlined into the prompt.
+context_budget_chars: 6000
+# Files larger than this are listed in the tree but not inlined.
+per_file_chars: 1500
+# How much of a failure report is fed back on a retry.
+failure_tail_chars: 3000
+
+# --- aider-only (used when engine: aider) --------------------------------------
+# "whole" = the model rewrites whole files. Slower in tokens, but small local
+# models produce valid unified diffs so rarely that "whole" fails far less.
+edit_format: whole
+
+# --- where the agent works ------------------------------------------------------
+# The project's own folder, with its own git repo — separate from
+# Anticlaude's own files, so tooling and the built project never mix.
 workspace_dir: workspace/sms-crm
 
+# engine: mock reads canned responses from this directory. When unset, the
+# runner uses mock/ next to this config file.
+# mock_script_dir: mock
+
+# --- verification ---------------------------------------------------------------
 project:
-  # Used as the default verification command when a task doesn't list
-  # its own `verify` commands. Leave null to disable a check.
+  # Used as the default verification when a task doesn't list its own
+  # `verify` commands. Leave null to disable a check.
   test_command: pytest -q
   lint_command: ruff check .
   build_command: null
+  # Timeout for EACH verify command.
+  verify_timeout_seconds: 600

@@ -1,2 +1,11 @@
-pyyaml
-aider-chat
+# Required — Anticlaude itself (lean + mock engines) needs only this.
+pyyaml>=6.0
+
+# Optional engine. Only needed with `--engine aider`:
+#   aider-chat
+
+# Development — to run Anticlaude's own test suite:
+#   pytest
+
+# For the bundled SMS-CRM demo project (only if you verify it with pytest/ruff):
+#   fastapi uvicorn sqlalchemy pydantic pyjwt bcrypt httpx pytest ruff

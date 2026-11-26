@@ -1,0 +1,25 @@
+# Anticlaude self-contained example: a tiny stdlib-only todo project.
+#
+# Run the real agent on this project:
+#   python runner.py --config examples/mini/config.yaml
+#
+# Run the exact same pipeline OFFLINE (no Ollama, no model, no network) using
+# the scripted mock engine — this is the project's built-in self-test:
+#   python runner.py --config examples/mini/config.yaml --engine mock
+#
+# Note mock/2.2.txt: task 2's first scripted attempt has a subtle bug, so the
+# runner detects it via the verify commands and self-corrects on attempt 2.
+# That is the whole point of Anticlaude — verification is the source of truth.
+
+model: qwen2.5-coder:1.5b
+engine: lean
+ollama_url: http://127.0.0.1:11434
+num_ctx: 4096
+max_attempts: 3
+workspace_dir: workspace/mini
+
+project:
+  # unittest: works everywhere, no packages to install.
+  test_command: python3 -m unittest
+  lint_command: null
+  build_command: null

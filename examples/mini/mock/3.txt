@@ -1,0 +1,115 @@
+PLAN: cli.py with argparse subcommands add/list/done, loading via load_json when the storage file exists, and unittest coverage in a temporary directory. Usage errors return exit code 2.
+
+```python path=cli.py
+import argparse
+import sys
+
+from todo import TodoList, load_json, save_json
+
+
+def _load(path: str) -> TodoList:
+    try:
+        return load_json(path)
+    except FileNotFoundError:
+        return TodoList()
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(prog="todo", description="tiny todo CLI")
+    parser.add_argument("--file", default="todos.json", help="storage file")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_add = sub.add_parser("add", help="add a task")
+    p_add.add_argument("title")
+
+    sub.add_parser("list", help="list tasks")
+
+    p_done = sub.add_parser("done", help="mark a task done")
+    p_done.add_argument("task_id", type=int)
+
+    args = parser.parse_args(argv)
+
+    todo_list = _load(args.file)
+
+    if args.command == "add":
+        try:
+            todo_list.add(args.title)
+        except ValueError as exc:
+            print(f"error: {exc}")
+            return 2
+        print(f"added #{todo_list.all()[-1].id}: {args.title}")
+    elif args.command == "done":
+        try:
+            todo_list.complete(args.task_id)
+        except KeyError:
+            print(f"error: no task with id {args.task_id}")
+            return 2
+        print(f"done #{args.task_id}")
+    else:
+        tasks = todo_list.all()
+        if not tasks:
+            print("(no tasks)")
+        for task in tasks:
+            mark = "x" if task.done else " "
+            print(f"[{mark}] {task.id}: {task.title}")
+
+    save_json(args.file, todo_list)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
+```python path=tests/test_cli.py
+import contextlib
+import io
+import os
+import tempfile
+import unittest
+
+from cli import main
+
+
+class TestCli(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old_cwd = os.getcwd()
+        os.chdir(self._tmp.name)
+
+    def tearDown(self):
+        os.chdir(self._old_cwd)
+        self._tmp.cleanup()
+
+    def test_add_list_done_round_trip(self):
+        self.assertEqual(main(["--file", "t.json", "add", "first"]), 0)
+        self.assertEqual(main(["--file", "t.json", "add", "second"]), 0)
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["--file", "t.json", "list"]), 0)
+        self.assertIn("[ ] 1: first", out.getvalue())
+        self.assertIn("[ ] 2: second", out.getvalue())
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["--file", "t.json", "done", "1"]), 0)
+        self.assertIn("done #1", out.getvalue())
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--file", "t.json", "list"])
+        self.assertIn("[x] 1: first", out.getvalue())
+        self.assertIn("[ ] 2: second", out.getvalue())
+
+    def test_empty_title_returns_usage_error_code(self):
+        self.assertEqual(main(["--file", "t.json", "add", "  "]), 2)
+
+    def test_done_unknown_id_returns_usage_error_code(self):
+        main(["--file", "t.json", "add", "only"])
+        self.assertEqual(main(["--file", "t.json", "done", "7"]), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
+```

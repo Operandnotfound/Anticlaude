@@ -1,0 +1,86 @@
+PLAN: add the Campaign model (tenant-scoped, status draft/scheduled/sent) and a database round-trip test. Re-emit models.py in full with Campaign added.
+
+```python path=app/models.py
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import relationship
+
+from app.db import Base
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class Tenant(Base):
+    __tablename__ = "tenants"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    users = relationship("User", back_populates="tenant")
+    campaigns = relationship("Campaign", back_populates="tenant")
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    hashed_password = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    tenant = relationship("Tenant", back_populates="users")
+
+
+class Campaign(Base):
+    __tablename__ = "campaigns"
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    message_body = Column(String(1600), nullable=False)
+    status = Column(String(32), nullable=False, default="draft")
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    tenant = relationship("Tenant", back_populates="campaigns")
+```
+
+```python path=tests/test_campaign_model.py
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.db import Base
+from app.models import Campaign, Tenant
+
+
+def _make_session():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+def test_campaign_belongs_to_tenant_and_roundtrips():
+    db = _make_session()
+
+    tenant = Tenant(name="acme")
+    db.add(tenant)
+    db.commit()
+    db.refresh(tenant)
+
+    campaign = Campaign(
+        tenant_id=tenant.id, name="launch", message_body="hello world"
+    )
+    db.add(campaign)
+    db.commit()
+    db.refresh(campaign)
+
+    fetched = db.get(Campaign, campaign.id)
+    assert fetched is not None
+    assert fetched.tenant_id == tenant.id
+    assert fetched.tenant.name == "acme"
+    assert fetched.status == "draft"
+```

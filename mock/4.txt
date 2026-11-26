@@ -1,0 +1,201 @@
+PLAN: tenant-scoped campaign CRUD backed by the JWT from task 2. A user can only ever see or touch their own tenant's campaigns; anything else is a 404 (never a leak). Full re-emission of schemas.py plus a new campaigns router and tests.
+
+```python path=app/schemas.py
+from pydantic import BaseModel, ConfigDict, field_validator
+
+VALID_STATUSES = {"draft", "scheduled", "sent"}
+
+
+class RegisterRequest(BaseModel):
+    tenant_id: int
+    email: str
+    password: str
+
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class CampaignCreate(BaseModel):
+    name: str
+    message_body: str
+    status: str = "draft"
+
+    @field_validator("status")
+    @classmethod
+    def _status_in_registry(cls, value: str) -> str:
+        if value not in VALID_STATUSES:
+            raise ValueError("status must be one of: draft, scheduled, sent")
+        return value
+
+
+class CampaignUpdate(BaseModel):
+    name: str | None = None
+    message_body: str | None = None
+    status: str | None = None
+
+    @field_validator("status")
+    @classmethod
+    def _status_in_registry_update(cls, value: str | None) -> str | None:
+        if value is not None and value not in VALID_STATUSES:
+            raise ValueError("status must be one of: draft, scheduled, sent")
+        return value
+
+
+class CampaignRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    name: str
+    message_body: str
+    status: str
+```
+
+```python path=app/campaigns.py
+from fastapi import APIRouter, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.auth import CurrentUser
+from app.db import DbSession
+from app.models import Campaign
+from app.schemas import CampaignCreate, CampaignRead, CampaignUpdate
+
+router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+
+
+def _own_campaign_or_404(db: Session, user, campaign_id: int) -> Campaign:
+    campaign = db.get(Campaign, campaign_id)
+    if campaign is None or campaign.tenant_id != user.tenant_id:
+        # Other tenants' data must be indistinguishable from missing data.
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Campaign not found")
+    return campaign
+
+
+@router.post("", response_model=CampaignRead, status_code=status.HTTP_201_CREATED)
+def create_campaign(body: CampaignCreate, user: CurrentUser, db: DbSession):
+    campaign = Campaign(tenant_id=user.tenant_id, **body.model_dump())
+    db.add(campaign)
+    db.commit()
+    db.refresh(campaign)
+    return campaign
+
+
+@router.get("", response_model=list[CampaignRead])
+def list_campaigns(user: CurrentUser, db: DbSession):
+    return (
+        db.query(Campaign)
+        .filter(Campaign.tenant_id == user.tenant_id)
+        .order_by(Campaign.id)
+        .all()
+    )
+
+
+@router.get("/{campaign_id}", response_model=CampaignRead)
+def get_campaign(campaign_id: int, user: CurrentUser, db: DbSession):
+    return _own_campaign_or_404(db, user, campaign_id)
+
+
+@router.patch("/{campaign_id}", response_model=CampaignRead)
+def update_campaign(campaign_id: int, body: CampaignUpdate, user: CurrentUser, db: DbSession):
+    campaign = _own_campaign_or_404(db, user, campaign_id)
+    for field_name, value in body.model_dump(exclude_unset=True).items():
+        setattr(campaign, field_name, value)
+    db.commit()
+    db.refresh(campaign)
+    return campaign
+
+
+@router.delete("/{campaign_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_campaign(campaign_id: int, user: CurrentUser, db: DbSession):
+    campaign = _own_campaign_or_404(db, user, campaign_id)
+    db.delete(campaign)
+    db.commit()
+
+```python path=app/main.py
+from fastapi import FastAPI
+
+from app.auth import router as auth_router
+from app.campaigns import router as campaigns_router
+
+app = FastAPI(title="SMS Campaign Platform")
+app.include_router(auth_router)
+app.include_router(campaigns_router)
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+```
+
+```python path=tests/test_campaigns.py
+from fastapi.testclient import TestClient
+
+
+def _register(client: TestClient, email: str, tenant_id: int) -> dict:
+    response = client.post(
+        "/auth/register",
+        json={"tenant_id": tenant_id, "email": email, "password": "pw12345"},
+    )
+    assert response.status_code == 200, response.text
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def test_campaign_crud_scoped_to_own_tenant(client):
+    tenant_a = _register(client, "a@x.io", tenant_id=1)
+    tenant_b = _register(client, "b@x.io", tenant_id=2)
+
+    created = client.post(
+        "/campaigns",
+        json={"name": "launch", "message_body": "hello"},
+        headers=tenant_a,
+    )
+    assert created.status_code == 201, created.text
+    campaign_id = created.json()["id"]
+    assert created.json()["tenant_id"] == 1
+    assert created.json()["status"] == "draft"
+
+    listed = client.get("/campaigns", headers=tenant_a)
+    assert listed.status_code == 200
+    assert [c["id"] for c in listed.json()] == [campaign_id]
+
+    assert client.get(f"/campaigns/{campaign_id}", headers=tenant_a).status_code == 200
+
+    # Tenant B must get 404 (not tenant A's data) for read, update, delete.
+    assert client.get(f"/campaigns/{campaign_id}", headers=tenant_b).status_code == 404
+    assert client.get("/campaigns", headers=tenant_b).json() == []
+    assert client.patch(
+        f"/campaigns/{campaign_id}", json={"status": "sent"}, headers=tenant_b
+    ).status_code == 404
+    assert client.delete(f"/campaigns/{campaign_id}", headers=tenant_b).status_code == 404
+
+    patched = client.patch(
+        f"/campaigns/{campaign_id}", json={"status": "sent"}, headers=tenant_a
+    )
+    assert patched.status_code == 200
+    assert patched.json()["status"] == "sent"
+
+    assert client.delete(f"/campaigns/{campaign_id}", headers=tenant_a).status_code == 204
+    assert client.get(f"/campaigns/{campaign_id}", headers=tenant_a).status_code == 404
+
+
+def test_campaigns_require_authentication(client):
+    assert client.get("/campaigns").status_code == 401
+    assert client.post("/campaigns", json={"name": "x", "message_body": "m"}).status_code in (401, 422)
+
+
+def test_create_rejects_invalid_status(client):
+    tenant_a = _register(client, "c@x.io", tenant_id=1)
+    response = client.post(
+        "/campaigns",
+        json={"name": "x", "message_body": "m", "status": "nope"},
+        headers=tenant_a,
+    )
+    assert response.status_code == 422
+```

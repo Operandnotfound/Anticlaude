@@ -1,0 +1,159 @@
+PLAN: create the FastAPI project skeleton, SQLAlchemy setup, and the Tenant/User models, then prove they work with a smoke test against in-memory SQLite.
+
+```text path=requirements.txt
+fastapi
+uvicorn
+sqlalchemy
+pydantic
+pyjwt
+bcrypt
+httpx
+pytest
+ruff
+```
+
+```toml path=pyproject.toml
+[project]
+name = "sms-crm"
+version = "0.1.0"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 100
+# Classic, stable rule set: pyflakes errors + real error classes. Newer ruff
+# releases enable extra families by default; pinning keeps the demo's
+# "lint is green" result reproducible across ruff versions.
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+```
+
+```python path=conftest.py
+"""Pytest path bootstrap: keeps the project root importable (import app...)."""
+```
+
+```python path=app/__init__.py
+```
+
+```python path=app/db.py
+import os
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import declarative_base, sessionmaker
+
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./db.sqlite3")
+
+engine = create_engine(
+    DATABASE_URL,
+    connect_args={"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {},
+)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+```
+
+```python path=app/models.py
+from datetime import datetime, timezone
+
+from sqlalchemy import Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy.orm import relationship
+
+from app.db import Base
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class Tenant(Base):
+    __tablename__ = "tenants"
+
+    id = Column(Integer, primary_key=True)
+    name = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    users = relationship("User", back_populates="tenant")
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=False)
+    email = Column(String(255), unique=True, nullable=False, index=True)
+    hashed_password = Column(String(255), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    tenant = relationship("Tenant", back_populates="users")
+```
+
+```python path=app/main.py
+from fastapi import FastAPI
+
+app = FastAPI(title="SMS Campaign Platform")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok"}
+```
+
+```python path=tests/__init__.py
+```
+
+```python path=tests/test_models.py
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+
+from app.db import Base
+from app.models import Tenant, User
+
+
+def _make_session():
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    return sessionmaker(bind=engine)()
+
+
+def test_tables_created_and_roundtrip():
+    db = _make_session()
+
+    tenant = Tenant(name="acme")
+    db.add(tenant)
+    db.commit()
+    db.refresh(tenant)
+
+    user = User(tenant_id=tenant.id, email="a@acme.io", hashed_password="x")
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    fetched = db.get(User, user.id)
+    assert fetched is not None
+    assert fetched.email == "a@acme.io"
+    assert fetched.tenant.name == "acme"
+
+
+def test_email_is_unique():
+    db = _make_session()
+    tenant = Tenant(name="acme")
+    db.add(tenant)
+    db.commit()
+    db.refresh(tenant)
+
+    db.add(User(tenant_id=tenant.id, email="dup@acme.io", hashed_password="x"))
+    db.commit()
+    db.add(User(tenant_id=tenant.id, email="dup@acme.io", hashed_password="y"))
+    try:
+        db.commit()
+        raise AssertionError("duplicate email must not be accepted")
+    except IntegrityError:
+        db.rollback()
+```

@@ -1,0 +1,8 @@
+# Anticlaude's own workspace — generated projects live here
+workspace/
+logs/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
